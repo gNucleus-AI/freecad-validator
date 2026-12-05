@@ -238,6 +238,12 @@ engineering diagnostics. The saved-reference path uses accuracy (35%), node budg
 (5%). Mesh quality receives no points, but invalid-element evidence still gates
 validity. The separately exported generic `score_result` API retains its weights.
 
+Saved static results must contain populated, finite `DisplacementLengths`,
+`DisplacementVectors`, `vonMises`, and `MaxShear` fields aligned with the result
+nodes. Missing maximum shear, like missing displacement, invalidates the candidate
+and yields an overall score of zero. Replay independently computes and compares
+all four fields; it does not fill in missing submitted fields.
+
 Setup agreement compares the reference analysis geometry, materials, restraints,
 loads and, when present, contacts using continuous one-to-one matching. It reads
 only active members of the solved analysis, including Python-backed self-weight

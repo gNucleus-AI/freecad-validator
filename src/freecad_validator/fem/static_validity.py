@@ -54,7 +54,8 @@ def evaluate_validity(case, sub):
         )
     invalid_values = [key for key, value in sub.results.items() if not _number(value) or value < 0]
     if invalid_values or any(
-        key not in sub.results for key in ("max_displacement_mm", "max_von_mises_MPa")
+        key not in sub.results
+        for key in ("max_displacement_mm", "max_von_mises_MPa", "max_shear_MPa")
     ):
         findings.append(
             Finding(

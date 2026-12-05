@@ -2,6 +2,8 @@
 
 import math
 
+import pytest
+
 from freecad_validator.fem.replay_compare import compare_result_snapshots, select_scored_results
 
 
@@ -102,3 +104,23 @@ def test_changed_node_order_and_nonfinite_field_fail():
     assert result["passed"] is False
     assert any("node ordering" in failure for failure in result["failures"])
     assert result["field_comparisons"]["vonMises"]["finite"] is False
+
+
+@pytest.mark.parametrize("side", ["stored", "replayed", "both"])
+def test_missing_shear_cannot_pass_replay(side):
+    stored, replayed = _snapshot(), _snapshot()
+    if side in ("stored", "both"):
+        del stored["fields"]["MaxShear"]
+    if side in ("replayed", "both"):
+        del replayed["fields"]["MaxShear"]
+    result = compare_result_snapshots(stored, replayed, "static")
+    assert result["passed"] is False
+    assert any("missing required field MaxShear" in failure for failure in result["failures"])
+
+
+def test_shear_only_replay_mismatch_fails():
+    stored = _snapshot()
+    stored["fields"]["MaxShear"] = [value * 2 for value in stored["fields"]["MaxShear"]]
+    result = compare_result_snapshots(stored, _snapshot(), "static")
+    assert result["passed"] is False
+    assert any("MaxShear" in failure for failure in result["failures"])
