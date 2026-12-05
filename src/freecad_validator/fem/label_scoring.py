@@ -23,7 +23,7 @@ def validate_reference(reference):
     results = reference.get("results", {})
     if any(
         not _number(results.get(key)) or results[key] < 0
-        for key in ("max_displacement_mm", "max_von_mises_MPa")
+        for key in ("max_displacement_mm", "max_von_mises_MPa", "max_shear_MPa")
     ):
         raise EvaluationError("Reference requires finite nonnegative displacement and stress")
     if any(not _number(value) or value < 0 for value in results.values()):

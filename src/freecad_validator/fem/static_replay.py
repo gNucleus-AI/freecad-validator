@@ -54,8 +54,7 @@ def _replay(analysis, solver, stored):
             "DisplacementVectors": [(v.x, v.y, v.z) for v in vectors],
             "DisplacementLengths": [v.Length for v in vectors],
             "vonMises": [calculate_von_mises(tensor) for tensor in tensors],
+            "MaxShear": [calculate_principal_stress_std(tensor)[3] for tensor in tensors],
         }
-        if "MaxShear" in stored["fields"]:
-            fields["MaxShear"] = [calculate_principal_stress_std(tensor)[3] for tensor in tensors]
         replayed = {"node_numbers": nodes, "fields": fields}
         return compare_result_snapshots(stored, replayed, "static"), replayed

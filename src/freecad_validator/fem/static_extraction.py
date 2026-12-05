@@ -13,6 +13,7 @@ from freecad_validator.fem.freecad_io import (
     linked_mesh_shape,
     qty,
 )
+from freecad_validator.fem.replay_compare import STATIC_REQUIRED_REPLAY_FIELDS
 
 
 class UnsupportedSetupError(RuntimeError):
@@ -201,10 +202,9 @@ def _snapshot(result):
         flat = [x for vector in values for x in vector] if name == "DisplacementVectors" else values
         if len(values) != len(nodes) or not all(math.isfinite(x) for x in flat):
             raise ValueError("Stored result fields must be finite and aligned with result nodes")
-    if any(
-        name not in fields for name in ("DisplacementLengths", "DisplacementVectors", "vonMises")
-    ):
-        raise ValueError("Stored static result is missing displacement or stress fields")
+    missing = [name for name in STATIC_REQUIRED_REPLAY_FIELDS if name not in fields]
+    if missing:
+        raise ValueError(f"Stored static result is missing required fields: {', '.join(missing)}")
     return {"node_numbers": nodes, "fields": fields}
 
 
@@ -213,9 +213,8 @@ def _result_values(snapshot):
     results = {
         "max_displacement_mm": max(fields["DisplacementLengths"]),
         "max_von_mises_MPa": max(fields["vonMises"]),
+        "max_shear_MPa": max(fields["MaxShear"]),
     }
-    if fields.get("MaxShear"):
-        results["max_shear_MPa"] = max(fields["MaxShear"])
     return results
 
 

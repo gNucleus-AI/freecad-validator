@@ -1264,3 +1264,31 @@ def test_required_preprocessing_face_partition_continues_to_solver_verification(
     assert len(extract.call_args_list) == 4
     assert extract.call_args_list[-2].kwargs["extra_args"] == ["verify-solve"]
     assert any("reference FCStd geometry target" in item for item in report.evidence)
+
+
+@pytest.mark.parametrize("missing", ["max_displacement_mm", "max_von_mises_MPa", "max_shear_MPa"])
+def test_missing_static_quantity_gives_zero(missing):
+    candidate = _cand()
+    del candidate["results"][missing]
+    report = score_trusted_payloads(STEP, LABEL, candidate)
+    assert report.overall_score == 0
+    assert report.grade == "invalid"
+    assert any(gate["reason"] == "INVALID_RESULTS" for gate in report.gates_triggered)
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), -1.0])
+def test_invalid_shear_quantity_gives_zero(value):
+    candidate = _cand()
+    candidate["results"]["max_shear_MPa"] = value
+    report = score_trusted_payloads(STEP, LABEL, candidate)
+    assert report.overall_score == 0
+    assert any(gate["reason"] == "INVALID_RESULTS" for gate in report.gates_triggered)
+
+
+def test_reference_without_shear_is_an_evaluation_error():
+    from freecad_validator.fem.errors import EvaluationError
+
+    reference = deepcopy(LABEL)
+    del reference["results"]["max_shear_MPa"]
+    with pytest.raises(EvaluationError, match="Reference requires"):
+        score_trusted_payloads(STEP, reference, _cand())

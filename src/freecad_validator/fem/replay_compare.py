@@ -17,6 +17,7 @@ STATIC_REQUIRED_REPLAY_FIELDS = (
     "DisplacementLengths",
     "DisplacementVectors",
     "vonMises",
+    "MaxShear",
 )
 
 
