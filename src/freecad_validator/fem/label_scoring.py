@@ -7,6 +7,7 @@ from freecad_validator.fem import reference_compare, validators
 from freecad_validator.fem.errors import EvaluationError
 from freecad_validator.fem.required_setup import required_setup_findings
 from freecad_validator.fem.schema import (
+    MIN_SETUP_THRESHOLD,
     Finding,
     ScoringReport,
     Submission,
@@ -53,7 +54,7 @@ def validate_reference(reference):
         raise EvaluationError(str(exc)) from exc
 
 
-def score_label_submission(case, reference, candidate):
+def combined_scorer(case, reference, candidate):
     """Score candidate facts against the already validated reference."""
     sub = Submission.from_dict({**candidate, "case_id": case.case_id})
     setup, components, geometry = _setup(reference["geometry"], reference, candidate)
@@ -67,13 +68,26 @@ def score_label_submission(case, reference, candidate):
     findings.extend(accuracy_findings)
     required = required_setup_findings(reference, candidate)
     findings.extend(required)
+    # Check each input category before averaging can hide an incorrect setup.
+    mismatches = []
+    for name in ("loads", "materials", "restraints"):
+        value = components.get(name)
+        if not _number(value) or not 0 <= value <= 1:
+            raise EvaluationError(f"Missing or invalid {name} agreement: {value!r}")
+        if value < MIN_SETUP_THRESHOLD:
+            mismatches.append(name)
+    if mismatches:
+        setup = 0.0
     if setup < 1:
         findings.append(
             Finding(
                 "problem_setup",
                 "SETUP_MISMATCH",
-                "info",
-                "Setup agreement receives continuous partial credit.",
+                "major" if mismatches else "info",
+                f"Zero setup credit because agreement fell below {MIN_SETUP_THRESHOLD} "
+                f"for {', '.join(mismatches)}."
+                if mismatches
+                else "Setup agreement receives continuous partial credit.",
                 str(components),
             )
         )
@@ -138,7 +152,12 @@ def score_label_submission(case, reference, candidate):
         engineering_feedback=[f.message for f in findings],
         reproducibility_status=reproducibility,
         evidence=[
-            "setup_policy: continuous agreement; required setup checked separately",
+            f"setup_policy: loads, materials and restraints must each reach {MIN_SETUP_THRESHOLD} "
+            "for continuous setup credit",
             "geometry_source: reference FCStd geometry",
         ],
     )
+
+
+# Preserve the original import for callers of this module.
+score_label_submission = combined_scorer

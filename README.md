@@ -247,10 +247,17 @@ all four fields; it does not fill in missing submitted fields.
 Setup agreement compares the reference analysis geometry, materials, restraints,
 loads and, when present, contacts using continuous one-to-one matching. It reads
 only active members of the solved analysis, including Python-backed self-weight
-constraints. `required_setup_present` reports missing required load types separately
-from `setup_correct`, which indicates perfect agreement. These flags do not define
-a public binary reward. Invalid references and evaluator failures raise errors;
-measured candidate failures return a scored report.
+constraints. Fixed faces are compared collectively regardless of constraint
+grouping. Bearing and displacement constraints are evaluated individually.
+
+If the agreement score for loads, materials, or restraints falls below
+**0.999**, setup receives **0/20**, limiting the FEM score to **80/100**
+before preprocessing. Otherwise, setup receives continuous credit.
+
+`required_setup_present` indicates whether the analysis includes every required
+load type and at least one restraint. `setup_correct` indicates perfect setup
+agreement. Both flags are diagnostic. Invalid references and evaluator failures
+raise errors. Measured candidate failures return a scored report.
 
 Replay uses the saved mesh and reads fresh CalculiX fields without recomputing CAD,
 remeshing or importing result objects into the evaluated document.
@@ -634,7 +641,7 @@ freecad-validator batch --sample-data-dir ./sample-data --spec-failure-budget 5
 #### Docker and custom verifier wrappers
 
 In Docker, pass `--spec-failure-budget` when running the CLI. If the container
-uses a Python wrapper such as `tests/run_scorer.py`, pass the value directly:
+uses a Python wrapper, pass `spec_failure_budget` directly to `Validator`.
 
 ```python
 from freecad_validator import Validator
@@ -643,8 +650,6 @@ validator = Validator(combine_method="min", spec_failure_budget=10)
 ```
 
 The package does not read a failure-budget environment variable automatically.
-Terminal Bench wrappers live under `tasks/<task-name>/tests/run_scorer.py` in
-the task repository, not in this package.
 
 The two are combined into `result.combined` so a strong score on one
 axis cannot rescue a weak score on the other. The aggregation method
