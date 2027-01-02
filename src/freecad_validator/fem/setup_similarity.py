@@ -36,11 +36,17 @@ def _direction(expected, actual):
         return 0.0
     if not all(_number(x) for x in [*expected, *actual]):
         return 0.0
-    norm = math.hypot(*expected) * math.hypot(*actual)
-    if norm == 0:
+    expected_scale = max(map(abs, expected))
+    actual_scale = max(map(abs, actual))
+    if not expected_scale or not actual_scale:
         return float(expected == actual)
-    cosine = max(-1.0, min(1.0, sum(a * b for a, b in zip(expected, actual, strict=False)) / norm))
-    return 1.0 - math.acos(cosine) / math.pi
+    # Scale before multiplying to avoid overflow and underflow.
+    x, y, z = (a / expected_scale for a in expected)
+    u, v, w = (b / actual_scale for b in actual)
+    # atan2 avoids amplifying roundoff when the directions are nearly parallel.
+    cross_norm = math.hypot(y * w - z * v, z * u - x * w, x * v - y * u)
+    dot = x * u + y * v + z * w
+    return 1.0 - math.atan2(cross_norm, dot) / math.pi
 
 
 def _assignment(matrix):
