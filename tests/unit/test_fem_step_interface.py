@@ -232,6 +232,38 @@ def test_load_agreement_at_minimum_preserves_continuous_credit():
     assert rep.overall_score == pytest.approx(80 + setup["weighted_points"])
 
 
+@pytest.mark.parametrize("scale", [1.0, 1e-200, 1e200])
+def test_identical_oblique_load_direction_has_full_agreement(scale):
+    load = {"type": "force", "magnitude_N": 500.0, "direction": [scale, scale, 0]}
+    rep = score_trusted_payloads(
+        STEP, {**LABEL, "loads": [load]}, _cand(loads=[deepcopy(load)], geometry=LABEL["geometry"])
+    )
+    assert rep.subscores_details["problem_setup"]["components"]["loads"] == 1.0
+    assert rep.subscores["problem_setup"] == 100.0
+
+
+def test_small_direction_vectors_still_distinguish_reversed_loads():
+    load = {"type": "force", "magnitude_N": 500.0, "direction": [0, 0, 1e-200]}
+    reversed_load = {**load, "direction": [0, 0, -1e-200]}
+    rep = score_trusted_payloads(STEP, {**LABEL, "loads": [load]}, _cand(loads=[reversed_load]))
+    _assert_zero_setup(rep, "loads")
+
+
+@pytest.mark.parametrize("magnitude,full_credit", [(499.999999, True), (499.99999, False)])
+def test_setup_score_flag_and_findings_use_the_same_tolerance(magnitude, full_credit):
+    rep = score_trusted_payloads(
+        STEP,
+        LABEL,
+        _cand(loads=[{"type": "force", "magnitude_N": magnitude}], geometry=LABEL["geometry"]),
+    )
+    setup = rep.subscores_details["problem_setup"]
+    assert rep.pass_fail_flags["setup_correct"] is full_credit
+    assert (rep.subscores["problem_setup"] == 100.0) is full_credit
+    assert (setup["weighted_points"] == 20.0) is full_credit
+    assert (rep.overall_score == 100.0) is full_credit
+    assert any(f["code"] == "SETUP_MISMATCH" for f in setup["findings"]) is not full_credit
+
+
 @pytest.mark.parametrize("direction", [[0, 0, -1], [1, 0, 0], [0.1736, 0, 0.9848]])
 def test_wrong_force_direction_loses_setup_credit(direction):
     rep = score_trusted_payloads(

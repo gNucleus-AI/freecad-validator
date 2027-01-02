@@ -78,7 +78,10 @@ def combined_scorer(case, reference, candidate):
             mismatches.append(name)
     if mismatches:
         setup = 0.0
-    if setup < 1:
+    setup_correct = math.isclose(setup, 1.0, rel_tol=1e-9)
+    if setup_correct:
+        setup = 1.0
+    else:
         findings.append(
             Finding(
                 "problem_setup",
@@ -124,7 +127,7 @@ def combined_scorer(case, reference, candidate):
         subscores_details=details,
         pass_fail_flags={
             "valid": not gates,
-            "setup_correct": math.isclose(setup, 1, rel_tol=1e-9),
+            "setup_correct": setup_correct,
             "required_setup_present": not required,
             "not_hallucinated": not critical_codes.intersection(
                 {
