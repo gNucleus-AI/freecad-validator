@@ -18,9 +18,10 @@ sub-scores, pass/fail flags, detected failure modes, numerical comparison table
 
 A raw FCStd carries no convergence study or written report, so those categories
 are weighted out. Accuracy-vs-reference is the largest single weight; a gross miss on
-the critical quantity gates the score. Setup receives continuous agreement credit;
-critical physical or numerical failures gate the total. Mesh quality receives no
-points in this reference-based path. The generic score_result API is unchanged.
+the critical quantity gates the score. Loads, materials and restraints must each
+meet the agreement threshold for setup credit. Critical physical or numerical
+failures gate the total. Mesh quality receives no points in this reference-based
+path. The generic score_result API is unchanged.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from typing import Any
 
 from freecad_validator._freecad_loader import resolve_freecad_command
 from freecad_validator.fem.errors import ExtractionError as ExtractionError
-from freecad_validator.fem.label_scoring import score_label_submission, validate_reference
+from freecad_validator.fem.label_scoring import combined_scorer, validate_reference
 from freecad_validator.fem.mesh.budget import default_node_cap, load_case_mesh_budget
 from freecad_validator.fem.mesh.integration import apply_local_mesh_budget
 from freecad_validator.fem.pre_process.integration import (
@@ -365,7 +366,7 @@ def score_trusted_payloads(
         max_node_count=max_node_count,
     )
     sub = Submission.from_dict({**candidate_sub, "case_id": case.case_id})
-    report = score_label_submission(case, reference_sub, candidate_sub)
+    report = combined_scorer(case, reference_sub, candidate_sub)
 
     report.evidence.insert(
         0,

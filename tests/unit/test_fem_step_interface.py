@@ -18,6 +18,7 @@ from freecad_validator.fem import (
     score_trusted_payloads,
 )
 from freecad_validator.fem.metrics import tolerance_band_score
+from freecad_validator.fem.schema import MIN_SETUP_THRESHOLD
 from freecad_validator.fem.step_interface import (
     FCSTD_ADAPTER,
     ExtractionError,
@@ -203,63 +204,58 @@ def test_omitting_critical_quantity_gates_to_zero():
     assert rep.gates_triggered
 
 
-def test_gross_wrong_load_magnitude_receives_partial_setup_credit():
-    """Existing setup mismatch receives continuous agreement credit."""
+def _assert_zero_setup(report, component):
+    setup = report.subscores_details["problem_setup"]
+    assert setup["components"][component] < MIN_SETUP_THRESHOLD
+    assert setup["raw_score"] == setup["weighted_points"] == report.subscores["problem_setup"] == 0
+    assert report.pass_fail_flags["setup_correct"] is False
+    assert not report.gates_triggered
+    assert report.overall_score == 80
+    assert any(f["code"] == "SETUP_MISMATCH" for f in report.failure_modes_detected)
+
+
+@pytest.mark.parametrize("magnitude", [5000.0, 540.0, 499.49])
+def test_wrong_load_magnitude_loses_setup_credit(magnitude):
     rep = score_trusted_payloads(
-        STEP, LABEL, _cand(loads=[{"type": "force", "magnitude_N": 5000.0}])
-    )  # 10x the label's 500 N
-    assert 0 < rep.overall_score < 100
-    assert 0 < rep.subscores["problem_setup"] < 100
-    assert not rep.gates_triggered
-    assert rep.pass_fail_flags["setup_correct"] is False
-
-
-def test_mild_load_mismatch_penalized_not_gated():
-    """An 8% load error dents problem_setup but does not gate."""
-    rep = score_trusted_payloads(
-        STEP, LABEL, _cand(loads=[{"type": "force", "magnitude_N": 540.0}])
-    )  # +8% receives continuous setup credit.
-    assert not rep.gates_triggered
-    assert rep.subscores["problem_setup"] < 100
-    assert any(f["code"] == "SETUP_MISMATCH" for f in rep.failure_modes_detected)
-
-
-def test_reversed_force_direction_receives_partial_setup_credit():
-    """Existing setup mismatch receives continuous agreement credit."""
-    rep = score_trusted_payloads(
-        STEP,
-        {**LABEL, "loads": [{"type": "force", "magnitude_N": 500.0, "direction": [0, 0, 1]}]},
-        _cand(loads=[{"type": "force", "magnitude_N": 500.0, "direction": [0, 0, -1]}]),
+        STEP, LABEL, _cand(loads=[{"type": "force", "magnitude_N": magnitude}])
     )
-    assert 0 < rep.overall_score < 100
-    assert 0 < rep.subscores["problem_setup"] < 100
-    assert not rep.gates_triggered
-    assert rep.pass_fail_flags["setup_correct"] is False
+    _assert_zero_setup(rep, "loads")
 
 
-def test_misaligned_force_direction_receives_partial_setup_credit():
-    """Existing setup mismatch receives continuous agreement credit."""
+def test_load_agreement_at_minimum_preserves_continuous_credit():
+    rep = score_trusted_payloads(
+        STEP, LABEL, _cand(loads=[{"type": "force", "magnitude_N": 499.5}])
+    )
+    setup = rep.subscores_details["problem_setup"]
+    assert setup["components"]["loads"] == MIN_SETUP_THRESHOLD
+    assert 0 < setup["weighted_points"] < 20
+    assert rep.overall_score == pytest.approx(80 + setup["weighted_points"])
+
+
+@pytest.mark.parametrize("direction", [[0, 0, -1], [1, 0, 0], [0.1736, 0, 0.9848]])
+def test_wrong_force_direction_loses_setup_credit(direction):
     rep = score_trusted_payloads(
         STEP,
         {**LABEL, "loads": [{"type": "force", "magnitude_N": 500.0, "direction": [0, 0, 1]}]},
-        _cand(loads=[{"type": "force", "magnitude_N": 500.0, "direction": [1, 0, 0]}]),
-    )  # 90 deg
-    assert 0 < rep.overall_score < 100
-    assert 0 < rep.subscores["problem_setup"] < 100
-    assert not rep.gates_triggered
-    assert rep.pass_fail_flags["setup_correct"] is False
+        _cand(loads=[{"type": "force", "magnitude_N": 500.0, "direction": direction}]),
+    )
+    _assert_zero_setup(rep, "loads")
 
 
-def test_small_direction_offset_penalized_not_gated():
-    """A small direction offset reduces continuous setup agreement."""
-    rep = score_trusted_payloads(
-        STEP,
-        {**LABEL, "loads": [{"type": "force", "magnitude_N": 500.0, "direction": [0, 0, 1]}]},
-        _cand(loads=[{"type": "force", "magnitude_N": 500.0, "direction": [0.1736, 0, 0.9848]}]),
-    )  # ~10 deg off
-    assert not rep.gates_triggered
-    assert 0 < rep.subscores["problem_setup"] < 100
-    assert any(f["code"] == "SETUP_MISMATCH" for f in rep.failure_modes_detected)
+def test_rounded_gravity_retains_credit_but_omission_loses_setup_before_preprocessing():
+    gravity = {"type": "self_weight", "parameters": {"acceleration_mm_s2": 9806.65}}
+    reference = {**LABEL, "loads": [*LABEL["loads"], gravity]}
+    rounded = {**gravity, "parameters": {"acceleration_mm_s2": 9810.0}}
+    report = score_trusted_payloads(STEP, reference, _cand(loads=[*LABEL["loads"], rounded]))
+    assert 0 < report.subscores["problem_setup"] < 100
+    assert report.overall_score > 99
+
+    report = score_trusted_payloads(STEP, reference, _cand(), preprocessing_score=0.75)
+    assert report.pass_fail_flags["required_setup_present"] is False
+    assert report.subscores["problem_setup"] == 0
+    assert report.subscores_details["preprocessing"]["fem_score_before_preprocessing"] == 80
+    assert report.overall_score == 60
+    assert not report.gates_triggered
 
 
 def test_matching_load_magnitude_and_direction_scores_high():
@@ -293,26 +289,68 @@ def test_per_face_matched_loads_score_high():
     assert not any(f["code"] == FailureMode.WRONG_LOAD for f in rep.failure_modes_detected)
 
 
+def _pressure(*faces, magnitude=250000.0, reverse=False):
+    return {
+        "type": "pressure",
+        "magnitude_Pa": magnitude,
+        "reversed": reverse,
+        "surfaces": list(faces),
+    }
+
+
+def test_pressure_matches_per_face_across_constraint_groups():
+    left = {"centroid": [-15, 0, 0], "normal": [-1, 0, 0]}
+    right = {"centroid": [15, 0, 0], "normal": [1, 0, 0]}
+    top = {"centroid": [0, 0, 25], "normal": [0, 0, 1]}
+    other = _pressure(top, magnitude=125000.0, reverse=True)
+    force = _fl(500, (0, 0, -25))
+    grouped = [_pressure(left, right), other, force]
+    split = [force, _pressure(right), other, _pressure(left)]
+    for expected, actual in [(grouped, split), (split, grouped)]:
+        reference = {**LABEL, "loads": expected}
+        candidate = _cand(loads=actual, geometry=LABEL["geometry"])
+        original = deepcopy((reference, candidate))
+        report = score_trusted_payloads(STEP, reference, candidate)
+        assert report.subscores_details["problem_setup"]["components"]["loads"] == 1
+        assert report.overall_score == 100
+        assert (reference, candidate) == original
+
+
+def test_pressure_still_requires_matching_faces_magnitudes_and_directions():
+    left, right, top = [{"centroid": [x, 0, 0]} for x in (-15, 15, 25)]
+    low = _pressure(top, magnitude=125000.0)
+    ref = {**LABEL, "loads": [_pressure(left, right), low]}
+    for wrong in (
+        [_pressure(left), low],
+        [_pressure(left, right, right), low],
+        [_pressure(left, right), _pressure(), low],
+        [_pressure(left), _pressure(right, reverse=True), low],
+        [_pressure(left), _pressure(right, magnitude=200000.0), low],
+        [_pressure(left, top), _pressure(right, magnitude=125000.0)],
+    ):
+        _assert_zero_setup(score_trusted_payloads(STEP, ref, _cand(loads=wrong)), "loads")
+
+
+def test_force_magnitude_is_not_repeated_per_face():
+    left, right = [{"centroid": [x, 0, 0]} for x in (-15, 15)]
+    force = {"type": "force", "magnitude_N": 500.0, "direction": [0, 0, 1]}
+    ref = {**LABEL, "loads": [{**force, "surfaces": [left, right]}]}
+    split = [{**force, "surfaces": [face]} for face in (left, right)]
+    _assert_zero_setup(score_trusted_payloads(STEP, ref, _cand(loads=split)), "loads")
+
+
 def test_compensating_swap_caught_though_totals_match():
-    """Existing setup mismatch receives continuous agreement credit."""
     label_loads = [_fl(1000, (10, 0, 0)), _fl(500, (-10, 0, 0))]
     cand_loads = [_fl(500, (10, 0, 0)), _fl(1000, (-10, 0, 0))]
     rep = score_trusted_payloads(STEP, {**LABEL, "loads": label_loads}, _cand(loads=cand_loads))
-    assert 0 < rep.overall_score < 100
-    assert 0 < rep.subscores["problem_setup"] < 100
-    assert not rep.gates_triggered
-    assert rep.pass_fail_flags["setup_correct"] is False
+    _assert_zero_setup(rep, "loads")
 
 
-def test_load_on_wrong_face_reduces_setup_credit():
-    """Existing setup mismatch receives continuous agreement credit."""
+def test_load_on_wrong_face_loses_setup_credit():
     rep = score_trusted_payloads(
         STEP, {**LABEL, "loads": [_fl(500, (0, 0, 0))]}, _cand(loads=[_fl(500, (300, 0, 0))])
     )  # The force surface is displaced by 300 mm.
-    assert 0 < rep.overall_score < 100
-    assert 0 < rep.subscores["problem_setup"] < 100
-    assert not rep.gates_triggered
-    assert rep.pass_fail_flags["setup_correct"] is False
+    _assert_zero_setup(rep, "loads")
 
 
 def test_geometry_mismatch_vs_step_receives_partial_setup_credit():
@@ -327,10 +365,55 @@ def test_geometry_mismatch_vs_step_receives_partial_setup_credit():
 
 def test_wrong_material_vs_label_flagged():
     rep = score_trusted_payloads(STEP, LABEL, _cand(material={"E_MPa": 70000.0, "nu": 0.33}))
-    assert 0 < rep.overall_score < 100
-    assert 0 < rep.subscores["problem_setup"] < 100
-    assert not rep.gates_triggered
-    assert rep.pass_fail_flags["setup_correct"] is False
+    _assert_zero_setup(rep, "materials")
+
+
+def test_fixed_faces_match_across_constraint_groups_but_missing_faces_lose_setup():
+    faces = [{"centroid": [x, 0, 0], "area_mm2": 10.0} for x in (0, 10, 20)]
+    grouped = [{"type": "fixed", "surfaces": faces}]
+    split = [{"type": "fixed", "surfaces": [face]} for face in reversed(faces)]
+    for expected, actual in [(grouped, split), (split, grouped)]:
+        ref = {**LABEL, "boundary_conditions": expected}
+        rep = score_trusted_payloads(STEP, ref, _cand(boundary_conditions=actual))
+        assert rep.subscores_details["problem_setup"]["components"]["restraints"] == 1
+        assert rep.overall_score > 99
+
+    ref = {**LABEL, "boundary_conditions": grouped}
+    for wrong in (
+        split[:-1],
+        [*split[:-1], split[0]],
+        [*split[:-1], {**split[-1], "type": "support"}],
+    ):
+        rep = score_trusted_payloads(STEP, ref, _cand(boundary_conditions=wrong))
+        _assert_zero_setup(rep, "restraints")
+
+
+@pytest.mark.parametrize("kind", ["support", "displacement"])
+def test_fixed_face_grouping_with_other_restraints(kind):
+    left, right, base = [{"centroid": [x, 0, 0], "area_mm2": 10.0} for x in (0, 10, 20)]
+    other = {"type": kind, "surfaces": [base]}
+    if kind == "displacement":
+        other["parameters"] = {"xFix": True, "yFree": True, "zFree": True}
+    grouped = [{"type": "fixed", "surfaces": [left, right]}, other]
+    split = [{"type": "fixed", "surfaces": [right]}, other, {"type": "fixed", "surfaces": [left]}]
+
+    for expected, actual in [(grouped, split), (split, grouped)]:
+        ref = {**LABEL, "boundary_conditions": expected}
+        candidate = _cand(boundary_conditions=actual, geometry=LABEL["geometry"])
+        report = score_trusted_payloads(STEP, ref, candidate)
+        assert report.subscores["problem_setup"] == 100
+        assert report.overall_score == 100
+
+    ref = {**LABEL, "boundary_conditions": grouped}
+    changed = deepcopy(split)
+    if kind == "displacement":
+        changed[1]["parameters"]["xFix"] = False
+    else:
+        changed[1]["surfaces"] = [left]
+    missing_other = [split[0], split[2]]
+    for wrong in (split[:-1], missing_other, changed):
+        report = score_trusted_payloads(STEP, ref, _cand(boundary_conditions=wrong))
+        _assert_zero_setup(report, "restraints")
 
 
 def test_missing_restraint_caps_score():
@@ -1073,9 +1156,7 @@ def test_material_counts_are_compared_independently_of_first_material():
 
     candidate["materials"] = [{**aluminum, "body_count": 3}, {**steel, "body_count": 2}]
     report = score_trusted_payloads(STEP, reference, candidate)
-    assert report.overall_score > 0
-    assert report.subscores_details["problem_setup"]["components"]["materials"] < 1
-    assert any(f["code"] == "SETUP_MISMATCH" for f in report.failure_modes_detected)
+    _assert_zero_setup(report, "materials")
 
 
 @pytest.mark.parametrize(
@@ -1112,13 +1193,10 @@ def test_missing_material_counts_cannot_bypass_new_reference_check():
     report = score_trusted_payloads(
         STEP, {**LABEL, "materials": [{**LABEL["material"], "body_count": 1}]}, _cand()
     )
-    assert 0 < report.overall_score < 100
-    assert 0 < report.subscores["problem_setup"] < 100
-    assert not report.gates_triggered
-    assert report.pass_fail_flags["setup_correct"] is False
+    _assert_zero_setup(report, "materials")
 
 
-def test_tolerated_material_reordering_does_not_zero_a_correct_submission():
+def test_wrong_modulus_on_second_material_loses_setup_credit():
     materials = [
         {"E_MPa": 200000.0, "body_count": 1, "nu": 0.3},
         {"E_MPa": 210000.0, "body_count": 2, "nu": 0.3},
@@ -1127,8 +1205,7 @@ def test_tolerated_material_reordering_does_not_zero_a_correct_submission():
     report = score_trusted_payloads(
         STEP, {**LABEL, "materials": materials}, _cand(materials=candidate)
     )
-    assert report.overall_score >= 90
-    assert not report.gates_triggered
+    _assert_zero_setup(report, "materials")
 
 
 @pytest.mark.parametrize(
@@ -1139,15 +1216,12 @@ def test_tolerated_material_reordering_does_not_zero_a_correct_submission():
         {"nu": 0.31},
     ],
 )
-def test_material_variation_receives_continuous_credit(changes):
+def test_wrong_material_properties_lose_setup_credit(changes):
     material = {**LABEL["material"], "rho_kg_m3": 7900.0, "body_count": 1}
     reference = {**LABEL, "materials": [material, material]}
-    baseline = score_trusted_payloads(STEP, reference, _cand(materials=[material, material]))
     for cards in ([material, {**material, **changes}], [{**material, **changes}] * 2):
         report = score_trusted_payloads(STEP, reference, _cand(materials=cards))
-        assert 0 < report.overall_score < baseline.overall_score
-        assert report.subscores["problem_setup"] < baseline.subscores["problem_setup"]
-        assert not report.gates_triggered
+        _assert_zero_setup(report, "materials")
 
 
 def test_preprocessing_topology_changes_with_equal_volume_and_area_are_allowed():

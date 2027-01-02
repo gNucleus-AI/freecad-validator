@@ -78,6 +78,10 @@ TOL_BAND_HI = 2.0
 GROSS_GATE_MULT = 4.0
 GROSS_TOL = GROSS_GATE_MULT * DISP_TOL
 
+# Saved-reference FEM compares loads, materials and restraints separately.
+# This minimum allows modest rounding such as 9.81 m/s² for standard gravity.
+MIN_SETUP_THRESHOLD = 0.999
+
 # Load match: how closely the candidate's applied loading must reproduce the reference.
 # A load is an INPUT (given in the prompt or derived from the environment), so it
 # should match tightly; a gross magnitude miss or a reversed force means a DIFFERENT

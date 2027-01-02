@@ -192,6 +192,35 @@ def _condition(expected, actual, scale):
     return math.prod(values) if values else 1.0
 
 
+def _expand_pressures(loads):
+    """Pressure applies in full to each face. A force is shared across its faces."""
+    normalized = []
+    for load in loads:
+        if load.get("type") == "pressure" and load.get("surfaces"):
+            normalized.extend({**load, "surfaces": [face]} for face in load["surfaces"])
+        else:
+            normalized.append(load)
+    return normalized
+
+
+def _restraints(conditions):
+    """Compare fixed faces independently of how they are grouped in FreeCAD."""
+    fixed_faces = []
+    normalized = []
+    for item in conditions:
+        if (
+            item.get("type") == "fixed"
+            and item.get("surfaces")
+            and item.keys() == {"type", "surfaces"}
+        ):
+            fixed_faces.extend(item["surfaces"])
+        else:
+            normalized.append(item)
+    if fixed_faces:
+        normalized.append({"type": "fixed", "surfaces": fixed_faces})
+    return normalized
+
+
 def _contact(expected, actual, scale):
     if expected.get("type") != actual.get("type"):
         return 0.0
@@ -227,12 +256,17 @@ def _setup(target, label, candidate):
             scale,
         ),
         "restraints": _collection(
-            label.get("boundary_conditions", []),
-            candidate.get("boundary_conditions", []),
+            _restraints(label.get("boundary_conditions", [])),
+            _restraints(candidate.get("boundary_conditions", [])),
             _condition,
             scale,
         ),
-        "loads": _collection(label.get("loads", []), candidate.get("loads", []), _condition, scale),
+        "loads": _collection(
+            _expand_pressures(label.get("loads", [])),
+            _expand_pressures(candidate.get("loads", [])),
+            _condition,
+            scale,
+        ),
         "geometry": geometry["score"],
     }
     if label.get("contacts") or candidate.get("contacts"):
