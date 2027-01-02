@@ -289,6 +289,56 @@ def test_per_face_matched_loads_score_high():
     assert not any(f["code"] == FailureMode.WRONG_LOAD for f in rep.failure_modes_detected)
 
 
+def _pressure(*faces, magnitude=250000.0, reverse=False):
+    return {
+        "type": "pressure",
+        "magnitude_Pa": magnitude,
+        "reversed": reverse,
+        "surfaces": list(faces),
+    }
+
+
+def test_pressure_matches_per_face_across_constraint_groups():
+    left = {"centroid": [-15, 0, 0], "normal": [-1, 0, 0]}
+    right = {"centroid": [15, 0, 0], "normal": [1, 0, 0]}
+    top = {"centroid": [0, 0, 25], "normal": [0, 0, 1]}
+    other = _pressure(top, magnitude=125000.0, reverse=True)
+    force = _fl(500, (0, 0, -25))
+    grouped = [_pressure(left, right), other, force]
+    split = [force, _pressure(right), other, _pressure(left)]
+    for expected, actual in [(grouped, split), (split, grouped)]:
+        reference = {**LABEL, "loads": expected}
+        candidate = _cand(loads=actual, geometry=LABEL["geometry"])
+        original = deepcopy((reference, candidate))
+        report = score_trusted_payloads(STEP, reference, candidate)
+        assert report.subscores_details["problem_setup"]["components"]["loads"] == 1
+        assert report.overall_score == 100
+        assert (reference, candidate) == original
+
+
+def test_pressure_still_requires_matching_faces_magnitudes_and_directions():
+    left, right, top = [{"centroid": [x, 0, 0]} for x in (-15, 15, 25)]
+    low = _pressure(top, magnitude=125000.0)
+    ref = {**LABEL, "loads": [_pressure(left, right), low]}
+    for wrong in (
+        [_pressure(left), low],
+        [_pressure(left, right, right), low],
+        [_pressure(left, right), _pressure(), low],
+        [_pressure(left), _pressure(right, reverse=True), low],
+        [_pressure(left), _pressure(right, magnitude=200000.0), low],
+        [_pressure(left, top), _pressure(right, magnitude=125000.0)],
+    ):
+        _assert_zero_setup(score_trusted_payloads(STEP, ref, _cand(loads=wrong)), "loads")
+
+
+def test_force_magnitude_is_not_repeated_per_face():
+    left, right = [{"centroid": [x, 0, 0]} for x in (-15, 15)]
+    force = {"type": "force", "magnitude_N": 500.0, "direction": [0, 0, 1]}
+    ref = {**LABEL, "loads": [{**force, "surfaces": [left, right]}]}
+    split = [{**force, "surfaces": [face]} for face in (left, right)]
+    _assert_zero_setup(score_trusted_payloads(STEP, ref, _cand(loads=split)), "loads")
+
+
 def test_compensating_swap_caught_though_totals_match():
     label_loads = [_fl(1000, (10, 0, 0)), _fl(500, (-10, 0, 0))]
     cand_loads = [_fl(500, (10, 0, 0)), _fl(1000, (-10, 0, 0))]

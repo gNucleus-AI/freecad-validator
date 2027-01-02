@@ -249,6 +249,8 @@ loads and, when present, contacts using continuous one-to-one matching. It reads
 only active members of the solved analysis, including Python-backed self-weight
 constraints. Fixed faces are compared collectively regardless of constraint
 grouping. Bearing and displacement constraints are evaluated individually.
+Pressure magnitude and direction are compared per face, regardless of
+how pressure constraints are grouped.
 
 If the agreement score for loads, materials, or restraints falls below
 **0.999**, setup receives **0/20**, limiting the FEM score to **80/100**
